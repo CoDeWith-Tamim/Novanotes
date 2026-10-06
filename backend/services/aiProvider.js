@@ -1,7 +1,7 @@
 const Groq = require("groq-sdk");
 const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
 
-const MODEL = "llama-3.3-70b-versatile";
+const MODEL = process.env.GROQ_MODEL || "openai/gpt-oss-120b";
 
 // Temperature map — mode অনুযায়ী variation
 const TEMPERATURE = {
@@ -11,8 +11,11 @@ const TEMPERATURE = {
   default: 0.4,
 };
 
-async function analyzeWithGroq(systemPrompt, userContext, mode = "default", retries = 3) {
+async function analyzeWithGroq(systemPrompt, userContext, mode = "default", history = [], retries = 3) {
   const temperature = TEMPERATURE[mode] ?? TEMPERATURE.default;
+
+  // History আসে [{role:"user",content:"..."},{role:"assistant",content:"..."}] আকারে
+  const safeHistory = Array.isArray(history) ? history.slice(-10) : []; // শেষ ১০টা turn যথেষ্ট, পুরো history পাঠালে token খরচ বাড়ে
 
   for (let i = 0; i < retries; i++) {
     try {
@@ -21,6 +24,7 @@ async function analyzeWithGroq(systemPrompt, userContext, mode = "default", retr
         temperature,
         messages: [
           { role: "system", content: systemPrompt },
+          ...safeHistory,
           { role: "user", content: userContext },
         ],
       });

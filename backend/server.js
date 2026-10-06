@@ -2,14 +2,28 @@ require("dotenv").config();
 const express = require("express");
 const cors = require("cors");
 const helmet = require("helmet");
+const pool = require("./config/db");
 
 const app = express();
+
+async function connectDB() {
+  try {
+    await pool.query("SELECT NOW()");
+    console.log("🚀 Database is ready");
+  } catch (err) {
+    console.error("❌ Database connection failed:", err.message);
+    process.exit(1);
+  }
+}
+
+connectDB();
 
 app.use(helmet());
 app.use(cors());
 app.use(express.json());
 
 app.use("/api/ai", require("./routes/ai"));
+app.use("/api/notes", require("./routes/notes"));
 
 app.get("/health", (req, res) => {
   res.json({

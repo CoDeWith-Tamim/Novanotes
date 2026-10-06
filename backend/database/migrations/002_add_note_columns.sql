@@ -1,0 +1,4 @@
+ALTER TABLE notes
+  ADD COLUMN color VARCHAR(50) DEFAULT 'default',
+  ADD COLUMN pinned BOOLEAN DEFAULT false,
+  ADD COLUMN attachment TEXT;

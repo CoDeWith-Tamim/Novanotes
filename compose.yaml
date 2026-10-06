@@ -1,0 +1,60 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: novanotes-backend
+    env_file:
+      - ./backend/.env
+    ports:
+      - "5000:5000"
+    depends_on:
+      - postgres
+      - redis
+    restart: unless-stopped
+    networks:
+      - novanotes-net
+
+  frontend:
+    build:
+      context: ./client
+      dockerfile: Dockerfile
+    container_name: novanotes-frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      - backend
+    restart: unless-stopped
+    networks:
+      - novanotes-net
+
+  postgres:
+    image: postgres:15-alpine
+    container_name: novanotes-postgres
+    environment:
+      POSTGRES_USER: novanotes
+      POSTGRES_PASSWORD: novanotes_dev_password
+      POSTGRES_DB: novanotes_db
+    ports:
+      - "5433:5432"
+    volumes:
+      - novanotes-pgdata:/var/lib/postgresql/data
+    restart: unless-stopped
+    networks:
+      - novanotes-net
+
+  redis:
+    image: redis:7-alpine
+    container_name: novanotes-redis
+    ports:
+      - "6380:6379"
+    restart: unless-stopped
+    networks:
+      - novanotes-net
+
+volumes:
+  novanotes-pgdata:
+
+networks:
+  novanotes-net:
+    driver: bridge

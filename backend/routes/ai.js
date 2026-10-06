@@ -38,7 +38,7 @@ Only use markdown headers if they genuinely improve readability for this specifi
 // ==========================================
 router.post("/chat", async (req, res) => {
   try {
-    const { message, mode = "general", notes = [], file = null } = req.body;
+    const { message, mode = "general", notes = [], file = null, history = [] } = req.body;
 
     if (!message?.trim()) {
       return res.status(400).json({ success: false, error: "Message empty" });
@@ -91,7 +91,7 @@ ${INTENT_INSTRUCTION}
 
 ${modeInstruction}${notesContext}${fileContext}`;
 
-    const reply = await analyzeWithGroq(system, message, mode);
+    const reply = await analyzeWithGroq(system, message, mode, history);
 
     res.json({ success: true, mode, reply });
 

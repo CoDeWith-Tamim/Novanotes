@@ -119,28 +119,23 @@ function persist() {
     }
   });
 }
-function loadStorage() {
+async function loadStorage() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) { notes = JSON.parse(raw).map(normalizeNote); return; }
-    for (const k of ['devnotes_v5','devnotes_v4','devnotes_v3','devnotes_v2']) {
-      const leg = localStorage.getItem(k);
-      if (leg) {
-        const parsed = JSON.parse(leg);
-        notes = (Array.isArray(parsed) ? parsed : parsed.notes || []).map(normalizeNote);
-        persist();
-        return;
-      }
-    }
-  } catch { notes = []; }
-  notes = [];
+    const res = await fetch(NOTES_URL);
+    if (!res.ok) throw new Error('Failed to fetch notes');
+    const data = await res.json();
+    notes = data.map(normalizeNote);
+  } catch (err) {
+    console.error('Failed to load notes from server:', err);
+    toast('Could not load notes — check server connection', 'error');
+    notes = [];
+  }
 }
 
 function normalizeNote(r) {
   return {
     id:         String(r?.id         ?? Date.now()),
-    title:      String(r?.title      ?? ''),
-    content:    String(r?.content    ?? ''),
+    title:      String(r?.title      ?? ''),    content:    String(r?.content    ?? ''),
     tag:        String(r?.tag        ?? ''),
     color:      String(r?.color      ?? ''),
     pinned:     Boolean(r?.pinned    ?? false),
@@ -202,8 +197,8 @@ function applySyntaxHighlight() {
 // ═══════════════════════════════════════
 // INIT
 // ═══════════════════════════════════════
-window.addEventListener('DOMContentLoaded', () => {
-  loadStorage();
+window.addEventListener('DOMContentLoaded', async () => {
+  await loadStorage();
   setupMarked();
   fixPreviewScroll();        // ✅ Fix applied once at init
   renderTagFilters();
@@ -327,59 +322,81 @@ function flushAutosave() {
   }
 }
 
-function saveNote(silent = true) {
-  if (saveInFlight) return null;   // ✅ prevent concurrent saves
+async function saveNote(silent = true) {
+  if (saveInFlight) return null;
   const title   = DOM.titleInput.value.trim();
   const content = DOM.contentInput.value;
   const tag     = DOM.tagSelect.value;
   const now     = Date.now();
-
   if (!title && !content.trim()) {
     if (!silent) setStatus('Nothing to save', false);
     return null;
   }
-
   saveInFlight = true;
-
   const resolvedTitle = title ||
     content.trim().split('\n')[0].replace(/[#*`]/g,'').trim().slice(0,60) ||
     'Untitled';
 
-  if (activeId) {
-    const idx = notes.findIndex(n => n.id === activeId);
-    if (idx !== -1) {
-      notes[idx] = { ...notes[idx], title: resolvedTitle, content, tag,
-        color: editorColor, pinned: editorPinned, attachment: editorAttach, updated: now };
+  const payload = { title: resolvedTitle, content, tag,
+    color: editorColor, pinned: editorPinned, attachment: editorAttach };
+
+  try {
+    let saved;
+    if (activeId) {
+      const res = await fetch(`${NOTES_URL}/${activeId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (!res.ok) throw new Error('Update failed');
+      saved = await res.json();
+      const idx = notes.findIndex(n => n.id === activeId);
+      if (idx !== -1) notes[idx] = normalizeNote(saved);
+    } else {
+      const res = await fetch(NOTES_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (!res.ok) throw new Error('Create failed');
+      saved = await res.json();
+      notes.unshift(normalizeNote(saved));
+      activeId = saved.id;
     }
-  } else {
-    const note = { id: String(now), title: resolvedTitle, content, tag,
-      color: editorColor, pinned: editorPinned, attachment: editorAttach, created: now, updated: now };
-    notes.unshift(note);
-    activeId = note.id;
+    saveInFlight = false;
+    renderSidebar();
+    renderTagFilters();
+    setStatus('Auto Saved ✓', true);
+    DOM.lastSaved.textContent = 'Saved ' + fmtTime(now);
+    return activeId;
+  } catch (err) {
+    saveInFlight = false;
+    console.error('Save failed:', err);
+    setStatus('Save failed — check connection', false);
+    toast('Failed to save note — server unreachable?', 'error');
+    return null;
   }
-
-  persist();
-  saveInFlight = false;   // ✅ release lock
-
-  renderSidebar();
-  renderTagFilters();
-  setStatus('Auto Saved ✓', true);
-  DOM.lastSaved.textContent = 'Saved ' + fmtTime(now);
-  return activeId;
 }
 
-function deleteActiveNote() {
+async function deleteActiveNote() {
   if (!activeId) return;
-  clearTimeout(autosaveTimer);   // ✅ cancel pending save before delete
-  notes = notes.filter(n => n.id !== activeId);
-  persist();
-  activeId = null;
-  renderSidebar(); renderTagFilters();
-  closeModal('delete-modal');
-  const remaining = getSortedNotes(notes);
-  if (remaining.length) loadNote(remaining[0].id);
-  else showWelcome();
-  toast('Note deleted', 'warn');
+  clearTimeout(autosaveTimer);
+  const idToDelete = activeId;
+  try {
+    const res = await fetch(`${NOTES_URL}/${idToDelete}`, { method: 'DELETE' });
+    if (!res.ok) throw new Error('Delete failed');
+    notes = notes.filter(n => n.id !== idToDelete);
+    activeId = null;
+    renderSidebar(); renderTagFilters();
+    closeModal('delete-modal');
+    const remaining = getSortedNotes(notes);
+    if (remaining.length) loadNote(remaining[0].id);
+    else showWelcome();
+    toast('Note deleted', 'warn');
+  } catch (err) {
+    console.error('Delete failed:', err);
+    toast('Failed to delete note — server unreachable?', 'error');
+  }
 }
 window.confirmDelete = deleteActiveNote;
 
@@ -864,7 +881,11 @@ function applyTheme(theme) {
 // ═══════════════════════════════════════
 
 // ডাইনামিক ইউআরএল সেটিং (লোকাল ও ভিপিএস ডেপ্লয়মেন্ট ফ্রেন্ডলি)
-const BACKEND_URL = "https://novanotes-j6ku.onrender.com/api/ai";
+const API_BASE_URL = (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")
+  ? "http://localhost:5000"
+  : "https://novanotes-j6ku.onrender.com";
+const BACKEND_URL = `${API_BASE_URL}/api/ai`;
+const NOTES_URL = `${API_BASE_URL}/api/notes`;
 // ডাবল রিকোয়েস্ট প্রোটেকশন লক (Race Condition Guard)
 let isDevAIBusy = false;
 
@@ -957,6 +978,7 @@ function removeAILoading() {
 }
 
 // মেইন এপিআই সাবমিট ও স্মার্ট রাউটিং হ্যান্ডলার
+let chatHistory = [];
 async function handleAISubmit() {
   // যদি অলরেডি একটা রিকোয়েস্ট প্রসেস হতে থাকে, নতুন ক্লিক ব্লক হবে
   if (isDevAIBusy) return;
@@ -973,8 +995,8 @@ async function handleAISubmit() {
   showAILoading();
 
   try {
-    let endpoint = '/chat';
-    let requestBody = { message: queryText, mode: currentAiMode, notes: getCurrentNotes() };
+        let endpoint = '/chat';
+    let requestBody = { message: queryText, mode: currentAiMode, notes: getCurrentNotes(), history: chatHistory };
 
 // যদি file attached থাকে, সেটা request এ যুক্ত করো
 if (attachedFileContent) {
@@ -1002,8 +1024,13 @@ if (attachedFileContent) {
 
     removeAILoading();
 
-    if (data.success) {
+      if (data.success) {
       appendAIMessage('assistant', data.reply);
+      // শুধু /chat endpoint এর turn গুলো history তে রাখা হচ্ছে (/find আলাদা, note-search specific)
+      if (endpoint === '/chat') {
+        chatHistory.push({ role: 'user', content: queryText });
+        chatHistory.push({ role: 'assistant', content: data.reply });
+      }
     } else {
       appendAIMessage('assistant', '⚠️ NovaAI: Something went wrong. Try again.');
     }
