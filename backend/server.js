@@ -12,7 +12,7 @@ async function connectDB() {
     console.log("🚀 Database is ready");
   } catch (err) {
     console.error("❌ Database connection failed:", err.message);
-    process.exit(1);
+    console.error("⚠️ Continuing without database: /api/notes will fail, /api/ai still works");
   }
 }
 
