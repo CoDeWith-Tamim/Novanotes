@@ -2,9 +2,13 @@ require("dotenv").config();
 const express = require("express");
 const cors = require("cors");
 const helmet = require("helmet");
+const { rateLimit } = require("express-rate-limit");
 const pool = require("./config/db");
 
 const app = express();
+
+// Render প্রক্সির পেছনে আসল ক্লায়েন্ট IP পেতে (rate limit ঠিকমতো কাজ করার জন্য)
+app.set("trust proxy", 1);
 
 async function connectDB() {
   try {
@@ -20,6 +24,18 @@ connectDB();
 
 app.use(helmet());
 app.use(cors());
+
+// AI রুটে অপব্যবহার ঠেকাতে: প্রতি IP থেকে ১৫ মিনিটে সর্বোচ্চ ৩০টা অনুরোধ
+app.use(
+  "/api/ai",
+  rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 30,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { success: false, error: "Too many requests. Please try again later." },
+  })
+);
 app.use(express.json());
 
 app.use("/api/ai", require("./routes/ai"));
