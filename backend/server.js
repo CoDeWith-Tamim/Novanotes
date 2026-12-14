@@ -36,6 +36,20 @@ app.use(
     message: { success: false, error: "Too many requests. Please try again later." },
   })
 );
+// সব ক্লায়েন্ট মিলিয়ে সর্বমোট সীমা: IP-ভিত্তিক সীমা এড়ানো গেলেও Groq কোটা বাঁচবে
+// সীমা বদলাতে Render-এর env-এ GLOBAL_AI_LIMIT_PER_HOUR দিন (ডিফল্ট ১২০)
+app.use(
+  "/api/ai",
+  rateLimit({
+    windowMs: 60 * 60 * 1000,
+    limit: Number(process.env.GLOBAL_AI_LIMIT_PER_HOUR) || 120,
+    keyGenerator: () => "global",
+    standardHeaders: false,
+    legacyHeaders: false,
+    message: { success: false, error: "Demo is busy right now. Please try again later." },
+  })
+);
+
 app.use(express.json());
 
 app.use("/api/ai", require("./routes/ai"));
